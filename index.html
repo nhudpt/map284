@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW" translate="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="google" content="notranslate">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>284 路線標線地圖</title>
+  <!-- Bản chia sẻ (gọn) của map284.html: một canvas duy nhất, chỉ có nút ảnh hàng không NLSC.
+       Dữ liệu trong ./data/ được sinh bởi build_web284.py. -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    :root {
+      --bg: #f4f4f0; --fg: #1f2328; --muted: #656d76; --line: #d8dee4; --head: #f3f5f7;
+      --red: #d9262c; --yellow: #f2b705; --ok: #1a7f37; --bad: #cf222e;
+    }
+    html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg);
+      font: 14px/1.45 "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", system-ui, sans-serif; }
+    #map { position: absolute; inset: 0; background: var(--bg); }
+
+    .panel { background: rgba(255,255,255,.95); border-radius: 8px; padding: 10px 12px;
+      box-shadow: 0 1px 4px rgba(0,0,0,.25); max-width: 240px; }
+    .panel h1 { font-size: 15px; margin: 0 0 4px; }
+    .panel .sub { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+    .legend-row { display: flex; align-items: center; gap: 8px; margin: 3px 0; font-size: 12.5px; }
+    .sw-line { width: 22px; height: 4px; border-radius: 2px; flex: none; }
+    .sw-box { width: 14px; height: 10px; border: 1px solid rgba(0,0,0,.35); flex: none; }
+    #zoomHint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+
+    .aerial-btn { background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.25);
+      padding: 8px 12px; font-size: 13px; cursor: pointer; user-select: none;
+      display: flex; align-items: center; gap: 8px; }
+    .aerial-btn input { margin: 0; width: 16px; height: 16px; cursor: pointer; }
+
+    .rw-label, .rw-label * { pointer-events: none !important; }
+    .rw-label span { position: absolute; white-space: nowrap; font-size: 11px; font-weight: 600;
+      color: #334155; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff; }
+    .aerial-on .rw-label span { color: #fff; text-shadow: 0 0 3px #000, 0 0 2px #000; }
+
+    /* ---------- pop-up (bố cục theo 臺北市交通地理資訊系統) ---------- */
+    .grid-popup .leaflet-popup-content { margin: 0; width: 340px !important; }
+    .grid-popup .leaflet-popup-content-wrapper { padding: 0; border-radius: 8px; overflow: hidden; }
+    .pp-title { padding: 10px 14px; color: #fff; font-weight: 700; font-size: 15px; }
+    .pp-title small { display: block; font-weight: 400; opacity: .92; font-size: 12.5px; margin-top: 1px; }
+    .pp-title.red { background: var(--red); }
+    .pp-title.yellow { background: var(--yellow); color: #3b2f00; }
+    .pp-title.park { background: #1565c0; }
+    .pp-title.walk { background: #8a7a52; }
+    .pp-body { padding: 10px 12px 12px; }
+    .pp-table { border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+    .pp-se { display: grid; grid-template-columns: auto 1fr auto 1fr; }
+    .pp-se > div { padding: 8px 10px; border-bottom: 1px solid var(--line); min-width: 0;
+      overflow-wrap: anywhere; font-size: 14px; }
+    .pp-se > div + div { border-left: 1px solid var(--line); }
+    .pp-se .k { font-weight: 700; background: var(--head); white-space: nowrap; }
+    .pp-sec { padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 14px; }
+    .pp-sec:last-child { border-bottom: 0; }
+    .pp-sec .k { font-weight: 700; display: block; margin-bottom: 2px; }
+    .pp-note { color: var(--muted); font-size: 12px; margin-top: 3px; }
+    .badge { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 12.5px;
+      font-weight: 700; color: #fff; margin-right: 6px; }
+    .badge.ok { background: var(--ok); } .badge.bad { background: var(--bad); }
+    .badge.unk { background: #8c959f; }
+    .pp-foot { padding: 6px 12px; font-size: 11.5px; color: var(--muted); background: var(--head);
+      border-top: 1px solid var(--line); }
+
+    @media (max-width: 480px) {
+      .panel { max-width: 170px; padding: 8px; }
+      .panel .legend-row { font-size: 11.5px; }
+      .grid-popup .leaflet-popup-content { width: 280px !important; }
+    }
+  </style>
+</head>
+<body>
+<div id="map"></div>
+<script>
+// ------------------------------------------------------------------ bản đồ: MỘT canvas cho mọi lớp vector
+const map = L.map('map', { minZoom: 12, maxZoom: 21 }).setView([25.042, 121.565], 15);
+map.attributionControl.addAttribution('底圖：臺北市政府開放資料、TDX');
+const canvas = L.canvas({ padding: 0.5, tolerance: 6 });   // thứ tự vẽ = thứ tự thêm lớp
+
+// ------------------------------------------------------------------ tiện ích
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g,
+  c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const orDash = v => (v === null || v === undefined || v === '') ? '—' : esc(v);
+const PARK_MIN_ZOOM = 16;
+const ROAD_WIDTH_MIN_ZOOM = 17;
+
+const PKTYPE_ZH = {
+  '01': '一般小車', '02': '機車', '03': '身心障礙專用（汽車）', '04': '身心障礙專用（機車）',
+  '06': '大型車', '07': '貨車裝卸', '08': '計程車', '09': '限時停車', '10': '時段性禁停汽車',
+  '11': '機慢車停放區', '22': '汽機車彈性共用', '121': '一般小車'
+};
+const vehicleName = p => PKTYPE_ZH[p.pktype] || (p.pktype ? `類別 ${p.pktype}` : '未提供');
+
+function parkColor(t) {
+  if (t === '01' || t === '06' || t === '08' || t === '09' || t === '121') return '#1565c0';
+  if (t === '02' || t === '11' || t === '60') return '#2e7d32';
+  if (t === '03' || t === '04') return '#7b1fa2';
+  if (t === '07') return '#8d6e63';
+  if (t === '22') return '#00838f';
+  return '#607d8b';
+}
+const curbColor = t => t === '01' ? '#d9262c' : t === '02' ? '#f2b705' : '#7a4fd6';
+
+// ------------------------------------------------------------------ pop-up
+const CURB_RULES = {
+  '01': { cls: 'red', title: '紅線', rule: '全天 24 小時禁止臨時停車及停車。',
+          fine: '違規臨時停車：新臺幣 300–600 元（第 55 條）<br>違規停車：新臺幣 600–1,200 元（第 56 條）' },
+  '02': { cls: 'yellow', title: '黃線', rule: '全天禁止停車；可臨時停車（3 分鐘內上下客或裝卸貨物，駕駛人不得離開車輛）。',
+          fine: '違規停車：新臺幣 600–1,200 元（第 56 條）' }
+};
+const fromToRow = p => '<div class="pp-se">' +
+  `<div class="k">路段起</div><div>${orDash(p.section_from)}</div>` +
+  `<div class="k">路段迄</div><div>${orDash(p.section_to)}</div></div>`;
+const section = (k, html) => `<div class="pp-sec"><span class="k">${k}：</span>${html}</div>`;
+
+function curbPopup(p) {
+  const r = CURB_RULES[p.patype] || { cls: 'park', title: `其他標線（${orDash(p.patype)}）`, rule: '—', fine: '—' };
+  return `<div class="pp-title ${r.cls}">${r.title}<small>${orDash(p.road)}</small></div>` +
+    '<div class="pp-body"><div class="pp-table">' + fromToRow(p) +
+      section('管制時段', esc(r.rule)) + section('違規罰則', r.fine) +
+    '</div></div>' +
+    `<div class="pp-foot">劃設日期：${orDash(p.padate)}　·　編號 ${orDash(p.keyid)}</div>`;
+}
+
+function liveStatus(p) {
+  const st = p.status || 'unknown';
+  const badge = st === 'available' ? '<span class="badge ok">空位</span>'
+              : st === 'occupied' ? '<span class="badge bad">已停車</span>'
+              : '<span class="badge unk">未知</span>';
+  const when = p.last_updated ? new Date(p.last_updated).toLocaleString('zh-TW', { hour12: false }) : '—';
+  const note = p.status_source === 'default'
+    ? '<div class="pp-note">產生資料時的預設值 — 尚無 284 公車實際掃描紀錄。</div>' : '';
+  return `${badge}<span class="pp-note">掃描時間：${esc(when)}</span>${note}`;
+}
+
+// TDX 只提供小型車（小自客）費率 → 只套用在汽車格
+const TDX_CAR_TYPES = new Set(['01', '03', '09', '10', '22', '121']);
+function parkPopup(p) {
+  const veh = vehicleName(p);
+  const tdxCar = !!p.tdx_fee && TDX_CAR_TYPES.has(String(p.pktype));
+  const paid = tdxCar || !!p.pkrate;
+  let time, fee;
+  if (tdxCar) {
+    time = `${esc(veh)}，${esc(p.tdx_time)}`;
+    fee = `${esc(veh)}，${esc(p.tdx_fee)}` +
+          (p.tdx_fare_desc ? `<div class="pp-note">路段公告：${esc(p.tdx_fare_desc)}</div>` : '');
+  } else if (p.pktime || p.pkrate) {
+    time = `${esc(veh)}，${orDash(p.pktime)}`;
+    fee = p.pkrate ? `${esc(veh)}，費率 ${esc(p.pkrate)} 元` : '—';
+  } else if (p.tdx_time) {
+    time = `${esc(veh)}<div class="pp-note">本路段汽車收費時段：${esc(p.tdx_time)}</div>`;
+    fee = `<span class="pp-note" style="margin:0">本路段僅公告小型車費率（${esc(p.tdx_fee || p.tdx_fare_desc || '—')}）</span>`;
+  } else {
+    time = `${esc(veh)}<div class="pp-note">未提供收費時段</div>`;
+    fee = '<span class="pp-note" style="margin:0">未提供收費方式</span>';
+  }
+  if (p.tdx_noparking) time += `<div class="pp-note">禁停時段：${esc(p.tdx_noparking)}</div>`;
+  return `<div class="pp-title park">${paid ? '收費路段' : '停車格'}<small>${orDash(p.tdx_seg_name || p.road || p.pkroad)}　·　${esc(veh)}</small></div>` +
+    '<div class="pp-body"><div class="pp-table">' + fromToRow(p) +
+      section('收費時段', time) + section('收費方式', fee) +
+      section('即時狀態（284 公車）', liveStatus(p)) +
+    '</div></div>' +
+    `<div class="pp-foot">路段名稱：${orDash(p.pkroad)}　·　編號 ${orDash(p.keyid)}</div>`;
+}
+
+function sidewalkPopup(p) {
+  const m = v => (v === null || v === undefined || v === '') ? '—' : `${esc(v)} 公尺`;
+  return `<div class="pp-title walk">人行道<small>${orDash(p.NAME_Road)}　·　${orDash(p.SW_DIRECT)}</small></div>` +
+    '<div class="pp-body"><div class="pp-table">' +
+      fromToRow({ section_from: p.PSTART, section_to: p.PEND }) +
+      section('人行道寬度', m(p.SW_WTH_ItemValue)) + section('長度', m(p.SW_LENG_ItemValue)) +
+    '</div></div>';
+}
+const popupOpts = { maxWidth: 440, minWidth: 340, className: 'grid-popup' };
+
+// ------------------------------------------------------------------ kiểu nền (thường / khi bật ảnh hàng không)
+const STYLE = {
+  surface:   { normal: { fillColor: '#dcdce0', fillOpacity: 1, color: '#c2c2cc', weight: 0.8 },
+               aerial: { fillOpacity: 0, opacity: 0, weight: 0 } },
+  buildings: { normal: { fillColor: '#e6dfd3', fillOpacity: 0.94, color: '#b8afa0', weight: 1, opacity: 1 },
+               aerial: { fillOpacity: 0, opacity: 0, weight: 0 } },
+  sidewalk:  { normal: { fillColor: '#efe7d2', fillOpacity: 1, color: '#b9ab86', weight: 0.8 },
+               aerial: { fillColor: '#efe7d2', fillOpacity: 0.15, color: '#f5d76e', weight: 1.2 } }
+};
+
+const G = {};                     // các lớp GeoJSON
+const roadWidthLabels = L.layerGroup();
+let roadWidthFeatures = [];
+
+// Một canvas: lớp thêm sau vẽ đè lên lớp thêm trước -> sau khi bật/tắt lớp theo zoom, xếp lại thứ tự
+function restack() {
+  for (const k of ['roadWidth', 'route', 'parking', 'curb']) {
+    if (G[k] && map.hasLayer(G[k])) G[k].bringToFront();
+  }
+}
+
+function renderRoadWidthLabels() {
+  roadWidthLabels.clearLayers();
+  const bounds = map.getBounds().pad(0.15);
+  for (const f of roadWidthFeatures) {
+    const c = f.geometry && f.geometry.coordinates;
+    if (!c || c.length < 2) continue;
+    const lat = (c[0][1] + c[c.length - 1][1]) / 2, lng = (c[0][0] + c[c.length - 1][0]) / 2;
+    if (!bounds.contains([lat, lng])) continue;
+    const p = f.properties || {};
+    const text = p.road_width || (p.width_m ? `${p.width_m}M` : '');
+    if (!text) continue;
+    L.marker([lat, lng], { interactive: false,
+      icon: L.divIcon({ className: 'rw-label', iconSize: [0, 0],
+        html: `<span style="transform:translate(-50%,-50%) rotate(${parseFloat(p.angle) || 0}deg)">${esc(text)}</span>` })
+    }).addTo(roadWidthLabels);
+  }
+}
+
+function syncZoomLayers() {
+  if (!G.curb) return;
+  const z = map.getZoom();
+  let changed = false;
+  const toggle = (layer, show) => {
+    if (show && !map.hasLayer(layer)) { layer.addTo(map); changed = true; }
+    if (!show && map.hasLayer(layer)) { map.removeLayer(layer); changed = true; }
+  };
+  toggle(G.parking, z >= PARK_MIN_ZOOM);
+  toggle(G.roadWidth, z >= ROAD_WIDTH_MIN_ZOOM);
+  toggle(roadWidthLabels, z >= ROAD_WIDTH_MIN_ZOOM);
+  if (z >= ROAD_WIDTH_MIN_ZOOM) renderRoadWidthLabels();
+  if (changed) restack();
+  const hints = [];
+  if (z < PARK_MIN_ZOOM) hints.push(`停車格（縮放 ≥ ${PARK_MIN_ZOOM}）`);
+  if (z < ROAD_WIDTH_MIN_ZOOM) hints.push(`道路寬度（縮放 ≥ ${ROAD_WIDTH_MIN_ZOOM}）`);
+  $('zoomHint').textContent = hints.length ? `放大地圖以顯示：${hints.join('、')}` : '';
+}
+map.on('zoomend moveend', syncZoomLayers);
+
+// ------------------------------------------------------------------ tải dữ liệu
+const getJSON = url => fetch(url).then(r => {
+  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  return r.json();
+});
+const FILES = ['surface', 'buildings', 'sidewalk', 'road_width', 'route', 'parking', 'curb'];
+Promise.all(FILES.map(n => getJSON(`data/${n}.geojson`))).then(([surface, buildings, sidewalk, roadWidth, route, parking, curb]) => {
+  const opt = (extra) => ({ renderer: canvas, ...extra });
+  G.surface = L.geoJSON(surface, opt({ interactive: false, style: STYLE.surface.normal })).addTo(map);
+  G.buildings = L.geoJSON(buildings, opt({ interactive: false, style: STYLE.buildings.normal })).addTo(map);
+  G.sidewalk = L.geoJSON(sidewalk, opt({ style: STYLE.sidewalk.normal,
+    onEachFeature: (f, l) => l.bindPopup(() => sidewalkPopup(f.properties), popupOpts) })).addTo(map);
+  roadWidthFeatures = roadWidth.features || [];
+  G.roadWidth = L.geoJSON(roadWidth, opt({ interactive: false,
+    style: { color: '#475569', weight: 1.8, dashArray: '4 3', opacity: 0.85 } }));
+  G.route = L.geoJSON(route, opt({ interactive: false,
+    style: f => ({ color: Number(f.properties.Direction) === 0 ? '#1f6feb' : '#8250df', weight: 5, opacity: 0.45 }) })).addTo(map);
+  G.parking = L.geoJSON(parking, opt({
+    style: f => { const c = parkColor(f.properties.pktype); return { color: c, weight: 1, fillColor: c, fillOpacity: 0.45 }; },
+    onEachFeature: (f, l) => l.bindPopup(() => parkPopup(f.properties), popupOpts) }));
+  G.curb = L.geoJSON(curb, opt({
+    style: f => ({ color: curbColor(f.properties.patype), weight: 3.5, opacity: 0.95, lineCap: 'butt' }),
+    onEachFeature: (f, l) => l.bindPopup(() => curbPopup(f.properties), popupOpts) })).addTo(map);
+  $('counts').textContent =
+    `標線 ${curb.features.length.toLocaleString()} 條 · 停車格 ${parking.features.length.toLocaleString()} 格`;
+  syncZoomLayers();
+  if (aerialOn) setAerialLook(true);
+}).catch(err => {
+  $('counts').textContent = '無法載入資料（' + err.message + '）';
+});
+
+// ------------------------------------------------------------------ nút duy nhất: ảnh hàng không NLSC
+const aerial = L.tileLayer('https://wmts.nlsc.gov.tw/wmts/PHOTO2/default/GoogleMapsCompatible/{z}/{y}/{x}', {
+  maxNativeZoom: 20, maxZoom: 21, attribution: '正射影像 © 內政部國土測繪中心 NLSC'
+});
+let aerialOn = false;
+function setAerialLook(on) {
+  for (const k of ['surface', 'buildings', 'sidewalk']) if (G[k]) G[k].setStyle(STYLE[k][on ? 'aerial' : 'normal']);
+  map.getContainer().classList.toggle('aerial-on', on);
+}
+const aerialCtl = L.control({ position: 'topright' });
+aerialCtl.onAdd = () => {
+  const d = L.DomUtil.create('label', 'aerial-btn');
+  d.innerHTML = '<input type="checkbox" id="aerialChk"> NLSC 航空正射影像';
+  L.DomEvent.disableClickPropagation(d);
+  d.querySelector('input').addEventListener('change', e => {
+    aerialOn = e.target.checked;
+    if (aerialOn) aerial.addTo(map); else map.removeLayer(aerial);
+    setAerialLook(aerialOn);
+  });
+  return d;
+};
+aerialCtl.addTo(map);
+
+// ------------------------------------------------------------------ chú giải
+const info = L.control({ position: 'bottomleft' });
+info.onAdd = () => {
+  const d = L.DomUtil.create('div', 'panel');
+  d.innerHTML = `
+    <h1>284 公車路線 · 標線與停車格</h1>
+    <div class="sub" id="counts">資料載入中…</div>
+    <div class="legend-row"><span class="sw-line" style="background:#d9262c"></span>紅線（禁止臨時停車及停車）</div>
+    <div class="legend-row"><span class="sw-line" style="background:#f2b705"></span>黃線（禁止停車，可臨時停車）</div>
+    <div class="legend-row"><span class="sw-line" style="background:#1f6feb;opacity:.5"></span>284 去程</div>
+    <div class="legend-row"><span class="sw-line" style="background:#8250df;opacity:.5"></span>284 返程</div>
+    <div class="legend-row"><span class="sw-box" style="background:#efe7d2;border-color:#b9ab86"></span>人行道</div>
+    <div class="legend-row"><span class="sw-box" style="background:#1565c0"></span>汽車停車格</div>
+    <div class="legend-row"><span class="sw-box" style="background:#2e7d32"></span>機車停車格</div>
+    <div class="legend-row"><span class="sw-box" style="background:#7b1fa2"></span>身心障礙專用</div>
+    <div class="legend-row"><span class="sw-box" style="background:#8d6e63"></span>貨車裝卸</div>
+    <div class="legend-row"><span class="sw-box" style="background:#607d8b"></span>其他</div>
+    <div id="zoomHint"></div>`;
+  L.DomEvent.disableClickPropagation(d);
+  return d;
+};
+info.addTo(map);
+</script>
+</body>
+</html>
