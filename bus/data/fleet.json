@@ -1,0 +1,33 @@
+{
+  "route": "284",
+  "note": "公車 1、2 為同一部車 eal1631 兩天的紀錄，視為兩部獨立車輛，依當日時刻同步播放。",
+  "generated": "2026-12-09T01:37:31+08:00",
+  "vehicles": [
+    {
+      "bus_no": 1,
+      "vehicle_id": "eal1631",
+      "date": "2026-10-28",
+      "shift_min": 0,
+      "color": "#e8590c",
+      "file": "bus1.json",
+      "t_start": 19504,
+      "t_end": 69029,
+      "points": 41467,
+      "gps_ok_pct": 94.1,
+      "on_route_pct": 97.3
+    },
+    {
+      "bus_no": 2,
+      "vehicle_id": "eal1631",
+      "date": "2026-10-29",
+      "shift_min": 0,
+      "color": "#1c7ed6",
+      "file": "bus2.json",
+      "t_start": 32243,
+      "t_end": 68947,
+      "points": 34877,
+      "gps_ok_pct": 92.1,
+      "on_route_pct": 92.1
+    }
+  ]
+}
